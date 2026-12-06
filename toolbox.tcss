@@ -3,18 +3,3 @@ Screen {
     background: $surface;
 }
 
-#status {
-    width: 100%;
-    height: auto;
-    padding: 1;
-    margin-bottom: 1;
-    border: round $accent;
-}
-
-Button {
-    width: 20;
-}
-
-Button:hover {
-    background: $accent;
-}
