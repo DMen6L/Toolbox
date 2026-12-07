@@ -28,6 +28,7 @@ class ToolboxApp(App[None]):
         ("q", "quit", "Quit"),
         ("a", "add_task", "Add New task"),
         ("x", "check_task", "Check task as done"),
+        ("d", "delete_task", "Delete a task"),
     ]
     tasks: list[Task] = []
 
@@ -45,6 +46,10 @@ class ToolboxApp(App[None]):
     def action_add_task(self) -> None:
         self.push_screen(NewTaskScreen(), self.handle_new_task)
 
+    def handle_new_task(self, title: str | None) -> None:
+        if title is not None:
+            self.add_task(title)
+
     def action_check_task(self) -> None:
         task_list = self.query_one("#tasks", TaskList)
         index = task_list.index
@@ -55,9 +60,16 @@ class ToolboxApp(App[None]):
 
         self.check_task(task_id)
 
-    def handle_new_task(self, title: str | None) -> None:
-        if title is not None:
-            self.add_task(title)
+    def action_delete_task(self) -> None:
+        task_list = self.query_one("#tasks", TaskList)
+        index = task_list.index
+
+        if index is None:
+            return
+
+        task_id = self.tasks[index].id
+
+        self.delete_task(task_id)
 
     # Background work
     @work(thread=True)
@@ -96,6 +108,23 @@ class ToolboxApp(App[None]):
 
         self.call_from_thread(self.show_task_completed, task_id)
 
+    @work(thread=True)
+    def delete_task(self, task_id: int) -> None:
+        try:
+            with Session(engine) as session:
+                task = session.get(Task, task_id)
+
+                if task is None:
+                    return
+
+                session.delete(task)
+                session.commit()
+        except SQLAlchemyError as error:
+            self.log.error(f"Task deletion failed: {error}")
+            return
+
+        self.call_from_thread(self.show_task_delete, task_id)
+
     # Update the interface
     async def list_tasks(self) -> None:
         task_list = self.query_one("#tasks", TaskList)
@@ -132,6 +161,15 @@ class ToolboxApp(App[None]):
 
                 item = task_list.children[index]
                 item.query_one(Label).update(f"[x] {task.title}")
+                return
+
+    async def show_task_delete(self, task_id: int) -> None:
+        task_list = self.query_one("#tasks", TaskList)
+
+        for index, task in enumerate(self.tasks):
+            if task.id == task_id:
+                self.tasks.pop(index)
+                await task_list.pop(index)
                 return
 
 
