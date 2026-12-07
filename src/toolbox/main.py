@@ -1,4 +1,7 @@
+import enum
+
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from textual import work
 from textual.app import App, ComposeResult
@@ -7,6 +10,7 @@ from textual.widgets import Label, ListItem, ListView
 from toolbox.consts import APP_CSS_PATH
 from toolbox.database import engine, initialize_database
 from toolbox.models import Task
+from toolbox.screens import NewTaskScreen
 
 
 class TaskList(ListView):
@@ -17,12 +21,17 @@ class TaskList(ListView):
 
 
 class ToolboxApp(App[None]):
+    # Configuration
     TITLE = "Toolbox"
     CSS_PATH = str(APP_CSS_PATH)
     BINDINGS = [
         ("q", "quit", "Quit"),
+        ("a", "add_task", "Add New task"),
+        ("x", "check_task", "Check task as done"),
     ]
+    tasks: list[Task] = []
 
+    # Build the interface and handle startup
     def compose(self) -> ComposeResult:
         yield TaskList(
             ListItem(Label("No tasks yet.")),
@@ -32,20 +41,98 @@ class ToolboxApp(App[None]):
     def on_mount(self) -> None:
         self.load_tasks()
 
+    # User actions and dialog callbacks
+    def action_add_task(self) -> None:
+        self.push_screen(NewTaskScreen(), self.handle_new_task)
+
+    def action_check_task(self) -> None:
+        task_list = self.query_one("#tasks", TaskList)
+        index = task_list.index
+
+        if index is None:
+            return
+        task_id = self.tasks[index].id
+
+        self.check_task(task_id)
+
+    def handle_new_task(self, title: str | None) -> None:
+        if title is not None:
+            self.add_task(title)
+
+    # Background work
     @work(thread=True)
     def load_tasks(self) -> None:
         with Session(engine) as session:
-            titles = list(session.scalars(select(Task.title).order_by(Task.id)))
-        self.call_from_thread(self.list_tasks, titles)
+            self.tasks = list(session.scalars(select(Task).order_by(Task.id)))
+        self.call_from_thread(self.list_tasks)
 
-    async def list_tasks(self, titles: list[str]) -> None:
+    @work(thread=True)
+    def add_task(self, title: str) -> None:
+        try:
+            with Session(engine, expire_on_commit=False) as session:
+                task = Task(title=title)
+                session.add(task)
+                session.commit()
+        except SQLAlchemyError as error:
+            self.log.error(f"Task creation failed: {error}")
+            return
+
+        self.call_from_thread(self.append_task, task)
+
+    @work(thread=True)
+    def check_task(self, task_id: int) -> None:
+        try:
+            with Session(engine) as session:
+                task = session.get(Task, task_id)
+
+                if task is None:
+                    return
+
+                task.completed = True
+                session.commit()
+        except SQLAlchemyError as error:
+            self.log.error(f"Task update failed: {error}")
+            return
+
+        self.call_from_thread(self.show_task_completed, task_id)
+
+    # Update the interface
+    async def list_tasks(self) -> None:
         task_list = self.query_one("#tasks", TaskList)
 
         await task_list.clear()
-        await task_list.extend(ListItem(Label(title, markup=False)) for title in titles)
+        await task_list.extend(
+            ListItem(
+                Label(
+                    f"{'[x]' if task.completed else '[ ]'} {task.title}",
+                    markup=False,
+                )
+            )
+            for task in self.tasks
+        )
 
-        if titles:
+        if self.tasks:
             task_list.index = 0
+
+    async def append_task(self, task: Task) -> None:
+        self.tasks.append(task)
+
+        task_list = self.query_one("#tasks", TaskList)
+        await task_list.append(ListItem(Label(f"[ ] {task.title}", markup=False)))
+
+        if task_list.index is None:
+            task_list.index = 0
+
+    def show_task_completed(self, task_id: int) -> None:
+        task_list = self.query_one("#tasks", TaskList)
+
+        for index, task in enumerate(self.tasks):
+            if task.id == task_id:
+                task.completed = True
+
+                item = task_list.children[index]
+                item.query_one(Label).update(f"[x] {task.title}")
+                return
 
 
 if __name__ == "__main__":
