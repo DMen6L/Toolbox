@@ -10,7 +10,7 @@ from textual.widgets import Label, ListItem, ListView
 from toolbox.consts import APP_CSS_PATH
 from toolbox.database import engine, initialize_database
 from toolbox.models import Task
-from toolbox.screens import NewTaskScreen
+from toolbox.screens import NewTaskScreen, TaskCreate
 
 
 class TaskList(ListView):
@@ -46,9 +46,9 @@ class ToolboxApp(App[None]):
     def action_add_task(self) -> None:
         self.push_screen(NewTaskScreen(), self.handle_new_task)
 
-    def handle_new_task(self, title: str | None) -> None:
-        if title is not None:
-            self.add_task(title)
+    def handle_new_task(self, new_task: TaskCreate | None) -> None:
+        if new_task is not None:
+            self.add_task(new_task)
 
     def action_check_task(self) -> None:
         task_list = self.query_one("#tasks", TaskList)
@@ -56,6 +56,7 @@ class ToolboxApp(App[None]):
 
         if index is None:
             return
+
         task_id = self.tasks[index].id
 
         self.check_task(task_id)
@@ -79,10 +80,14 @@ class ToolboxApp(App[None]):
         self.call_from_thread(self.list_tasks)
 
     @work(thread=True)
-    def add_task(self, title: str) -> None:
+    def add_task(self, new_task: TaskCreate) -> None:
         try:
             with Session(engine, expire_on_commit=False) as session:
-                task = Task(title=title)
+                task = Task(
+                    title=new_task.title,
+                    progress=new_task.progress,
+                    goal=new_task.goal,
+                )
                 session.add(task)
                 session.commit()
         except SQLAlchemyError as error:
@@ -100,7 +105,10 @@ class ToolboxApp(App[None]):
                 if task is None:
                     return
 
-                task.completed = True
+                if task.progress >= task.goal:
+                    return
+
+                task.progress += 1
                 session.commit()
         except SQLAlchemyError as error:
             self.log.error(f"Task update failed: {error}")
@@ -133,7 +141,7 @@ class ToolboxApp(App[None]):
         await task_list.extend(
             ListItem(
                 Label(
-                    f"{'[x]' if task.completed else '[ ]'} {task.title}",
+                    f"{'[x]' if completed(task.progress, task.goal) else f'[{task.progress}/{task.goal}]'} {task.title}",
                     markup=False,
                 )
             )
@@ -147,7 +155,9 @@ class ToolboxApp(App[None]):
         self.tasks.append(task)
 
         task_list = self.query_one("#tasks", TaskList)
-        await task_list.append(ListItem(Label(f"[ ] {task.title}", markup=False)))
+        await task_list.append(
+            ListItem(Label(f"[{task.progress}/{task.goal}] {task.title}", markup=False))
+        )
 
         if task_list.index is None:
             task_list.index = 0
@@ -157,10 +167,18 @@ class ToolboxApp(App[None]):
 
         for index, task in enumerate(self.tasks):
             if task.id == task_id:
-                task.completed = True
+                if task.progress >= task.goal:
+                    return
+
+                task.progress += 1
 
                 item = task_list.children[index]
-                item.query_one(Label).update(f"[x] {task.title}")
+                status = (
+                    "[x]"
+                    if completed(task.progress, task.goal)
+                    else f"[{task.progress}/{task.goal}]"
+                )
+                item.query_one(Label).update(f"{status} {task.title}")
                 return
 
     async def show_task_delete(self, task_id: int) -> None:
@@ -171,6 +189,10 @@ class ToolboxApp(App[None]):
                 self.tasks.pop(index)
                 await task_list.pop(index)
                 return
+
+
+def completed(progress: int, goal: int) -> bool:
+    return progress >= goal
 
 
 if __name__ == "__main__":
