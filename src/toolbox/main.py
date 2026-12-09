@@ -1,5 +1,3 @@
-import enum
-
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -87,6 +85,7 @@ class ToolboxApp(App[None]):
                     title=new_task.title,
                     progress=new_task.progress,
                     goal=new_task.goal,
+                    deadline=new_task.deadline,
                 )
                 session.add(task)
                 session.commit()
@@ -141,7 +140,7 @@ class ToolboxApp(App[None]):
         await task_list.extend(
             ListItem(
                 Label(
-                    f"{'[x]' if completed(task.progress, task.goal) else f'[{task.progress}/{task.goal}]'} {task.title}",
+                    task_str(task),
                     markup=False,
                 )
             )
@@ -156,7 +155,12 @@ class ToolboxApp(App[None]):
 
         task_list = self.query_one("#tasks", TaskList)
         await task_list.append(
-            ListItem(Label(f"[{task.progress}/{task.goal}] {task.title}", markup=False))
+            ListItem(
+                Label(
+                    task_str(task),
+                    markup=False,
+                )
+            )
         )
 
         if task_list.index is None:
@@ -173,12 +177,7 @@ class ToolboxApp(App[None]):
                 task.progress += 1
 
                 item = task_list.children[index]
-                status = (
-                    "[x]"
-                    if completed(task.progress, task.goal)
-                    else f"[{task.progress}/{task.goal}]"
-                )
-                item.query_one(Label).update(f"{status} {task.title}")
+                item.query_one(Label).update(task_str(task))
                 return
 
     async def show_task_delete(self, task_id: int) -> None:
@@ -193,6 +192,13 @@ class ToolboxApp(App[None]):
 
 def completed(progress: int, goal: int) -> bool:
     return progress >= goal
+
+
+def task_str(task: Task) -> str:
+    status = (
+        "[x]" if completed(task.progress, task.goal) else f"{task.progress}/{task.goal}"
+    )
+    return f"{status} {task.title} {task.deadline}"
 
 
 if __name__ == "__main__":
