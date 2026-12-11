@@ -3,7 +3,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from textual import work
 from textual.app import App, ComposeResult
-from textual.widgets import Label, ListItem, ListView
+from textual.widgets import DataTable
 
 from toolbox.consts import APP_CSS_PATH
 from toolbox.database import engine, initialize_database
@@ -11,7 +11,7 @@ from toolbox.models import Task
 from toolbox.screens import NewTaskScreen, TaskCreate
 
 
-class TaskList(ListView):
+class TaskTable(DataTable[str]):
     BINDINGS = [
         ("j", "cursor_down", "Next task"),
         ("k", "cursor_up", "Previous task"),
@@ -28,16 +28,27 @@ class ToolboxApp(App[None]):
         ("x", "check_task", "Check task as done"),
         ("d", "delete_task", "Delete a task"),
     ]
-    tasks: list[Task] = []
+    tasks: dict[str, Task] = {}
+
+    # Helpers
+    def get_current_task_id(self) -> int | None:
+        table = self.query_one("#tasks", TaskTable)
+
+        if table.row_count == 0:
+            return None
+
+        row_key, _ = table.coordinate_to_cell_key(table.cursor_coordinate)
+        return int(row_key.value) if row_key.value is not None else None
 
     # Build the interface and handle startup
     def compose(self) -> ComposeResult:
-        yield TaskList(
-            ListItem(Label("No tasks yet.")),
-            id="tasks",
-        )
+        yield TaskTable(id="tasks", cursor_type="row", zebra_stripes=True)
 
     def on_mount(self) -> None:
+        table = self.query_one("#tasks", TaskTable)
+        table.add_column("Progress", key="progress")
+        table.add_column("Title", key="title")
+        table.add_column("Deadline", key="deadline")
         self.load_tasks()
 
     # User actions and dialog callbacks
@@ -49,32 +60,22 @@ class ToolboxApp(App[None]):
             self.add_task(new_task)
 
     def action_check_task(self) -> None:
-        task_list = self.query_one("#tasks", TaskList)
-        index = task_list.index
-
-        if index is None:
-            return
-
-        task_id = self.tasks[index].id
-
-        self.check_task(task_id)
+        task_id = self.get_current_task_id()
+        if task_id is not None:
+            self.check_task(task_id)
 
     def action_delete_task(self) -> None:
-        task_list = self.query_one("#tasks", TaskList)
-        index = task_list.index
-
-        if index is None:
-            return
-
-        task_id = self.tasks[index].id
-
-        self.delete_task(task_id)
+        task_id = self.get_current_task_id()
+        if task_id is not None:
+            self.delete_task(task_id)
 
     # Background work
     @work(thread=True)
     def load_tasks(self) -> None:
         with Session(engine) as session:
-            self.tasks = list(session.scalars(select(Task).order_by(Task.id)))
+            task_list = list(session.scalars(select(Task).order_by(Task.id)))
+            for task in task_list:
+                self.tasks[str(task.id)] = task
         self.call_from_thread(self.list_tasks)
 
     @work(thread=True)
@@ -134,71 +135,51 @@ class ToolboxApp(App[None]):
 
     # Update the interface
     async def list_tasks(self) -> None:
-        task_list = self.query_one("#tasks", TaskList)
+        table = self.query_one("#tasks", TaskTable)
+        table.clear()
 
-        await task_list.clear()
-        await task_list.extend(
-            ListItem(
-                Label(
-                    task_str(task),
-                    markup=False,
-                )
+        for _, task in self.tasks.items():
+            table.add_row(
+                status(task),
+                task.title,
+                task.deadline.strftime("%Y-%m-%d %H:%M") if task.deadline else "-",
+                key=str(task.id),
             )
-            for task in self.tasks
-        )
-
-        if self.tasks:
-            task_list.index = 0
 
     async def append_task(self, task: Task) -> None:
-        self.tasks.append(task)
+        self.tasks[str(task.id)] = task
 
-        task_list = self.query_one("#tasks", TaskList)
-        await task_list.append(
-            ListItem(
-                Label(
-                    task_str(task),
-                    markup=False,
-                )
-            )
+        table = self.query_one("#tasks", TaskTable)
+        table.add_row(
+            status(task),
+            task.title,
+            task.deadline.strftime("%Y-%m-%d %H:%M") if task.deadline else "-",
+            key=str(task.id),
         )
 
-        if task_list.index is None:
-            task_list.index = 0
-
     def show_task_completed(self, task_id: int) -> None:
-        task_list = self.query_one("#tasks", TaskList)
-
-        for index, task in enumerate(self.tasks):
-            if task.id == task_id:
-                if task.progress >= task.goal:
-                    return
-
-                task.progress += 1
-
-                item = task_list.children[index]
-                item.query_one(Label).update(task_str(task))
-                return
+        table = self.query_one("#tasks", TaskTable)
+        task = self.tasks[str(task_id)]
+        if not completed(task.progress, task.goal):
+            task.progress += 1
+        table.update_cell(str(task_id), "progress", status(task))
 
     async def show_task_delete(self, task_id: int) -> None:
-        task_list = self.query_one("#tasks", TaskList)
-
-        for index, task in enumerate(self.tasks):
-            if task.id == task_id:
-                self.tasks.pop(index)
-                await task_list.pop(index)
-                return
+        table = self.query_one("#tasks", TaskTable)
+        table.remove_row(str(task_id))
+        self.tasks.pop(str(task_id))
 
 
 def completed(progress: int, goal: int) -> bool:
     return progress >= goal
 
 
-def task_str(task: Task) -> str:
-    status = (
-        "[x]" if completed(task.progress, task.goal) else f"{task.progress}/{task.goal}"
+def status(task: Task) -> str:
+    return (
+        r"\[x]"
+        if completed(task.progress, task.goal)
+        else f"{task.progress}/{task.goal}"
     )
-    return f"{status} {task.title} {task.deadline}"
 
 
 if __name__ == "__main__":
