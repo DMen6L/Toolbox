@@ -1,3 +1,5 @@
+from functools import partial
+
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -8,7 +10,7 @@ from textual.widgets import DataTable
 from toolbox.consts import APP_CSS_PATH
 from toolbox.database import engine, initialize_database
 from toolbox.models import Task
-from toolbox.screens import NewTaskScreen, TaskCreate
+from toolbox.screens import TaskFormScreen, TaskFormData
 
 
 class TaskTable(DataTable[str]):
@@ -26,6 +28,7 @@ class ToolboxApp(App[None]):
         ("q", "quit", "Quit"),
         ("a", "add_task", "Add New task"),
         ("x", "check_task", "Check task as done"),
+        ("e", "update_task", "Update task data"),
         ("d", "delete_task", "Delete a task"),
     ]
     tasks: dict[str, Task] = {}
@@ -53,9 +56,9 @@ class ToolboxApp(App[None]):
 
     # User actions and dialog callbacks
     def action_add_task(self) -> None:
-        self.push_screen(NewTaskScreen(), self.handle_new_task)
+        self.push_screen(TaskFormScreen(None), self.handle_new_task)
 
-    def handle_new_task(self, new_task: TaskCreate | None) -> None:
+    def handle_new_task(self, new_task: TaskFormData | None) -> None:
         if new_task is not None:
             self.add_task(new_task)
 
@@ -63,6 +66,32 @@ class ToolboxApp(App[None]):
         task_id = self.get_current_task_id()
         if task_id is not None:
             self.check_task(task_id)
+
+    def action_update_task(self) -> None:
+        task_id = self.get_current_task_id()
+        if task_id is None:
+            return
+
+        task = self.tasks.get(str(task_id))
+
+        if task is None:
+            return
+
+        self.push_screen(
+            TaskFormScreen(
+                TaskFormData(
+                    title=task.title,
+                    progress=task.progress,
+                    goal=task.goal,
+                    deadline=task.deadline,
+                )
+            ),
+            partial(self.handle_update_task, task_id),
+        )
+
+    def handle_update_task(self, task_id: int, data: TaskFormData | None) -> None:
+        if data is not None:
+            self.update_task(task_id, data)
 
     def action_delete_task(self) -> None:
         task_id = self.get_current_task_id()
@@ -79,7 +108,7 @@ class ToolboxApp(App[None]):
         self.call_from_thread(self.list_tasks)
 
     @work(thread=True)
-    def add_task(self, new_task: TaskCreate) -> None:
+    def add_task(self, new_task: TaskFormData) -> None:
         try:
             with Session(engine, expire_on_commit=False) as session:
                 task = Task(
@@ -115,6 +144,22 @@ class ToolboxApp(App[None]):
             return
 
         self.call_from_thread(self.show_task_completed, task_id)
+
+    @work(thread=True)
+    def update_task(self, task_id: int, data: TaskFormData) -> None:
+        with Session(engine) as session:
+            task = session.get(Task, task_id)
+
+            if task is None:
+                return
+
+            task.title = data.title
+            task.progress = data.progress
+            task.goal = data.goal
+            task.deadline = data.deadline
+            session.commit()
+
+        self.call_from_thread(self.show_task_updated, task_id, data)
 
     @work(thread=True)
     def delete_task(self, task_id: int) -> None:
@@ -163,6 +208,27 @@ class ToolboxApp(App[None]):
         if not completed(task.progress, task.goal):
             task.progress += 1
         table.update_cell(str(task_id), "progress", status(task))
+
+    def show_task_updated(self, task_id: int, data: TaskFormData) -> None:
+        table = self.query_one("#tasks", TaskTable)
+        task = self.tasks.get(str(task_id))
+
+        if task is None:
+            return
+
+        task.title = data.title
+        task.progress = data.progress
+        task.goal = data.goal
+        task.deadline = data.deadline
+
+        deadline = task.deadline
+        deadline_text = (
+            deadline.strftime("%Y-%m-%d %H:%M") if deadline is not None else "-"
+        )
+
+        table.update_cell(str(task_id), "title", task.title)
+        table.update_cell(str(task_id), "progress", status(task))
+        table.update_cell(str(task_id), "deadline", deadline_text)
 
     async def show_task_delete(self, task_id: int) -> None:
         table = self.query_one("#tasks", TaskTable)

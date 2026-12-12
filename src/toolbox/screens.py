@@ -8,27 +8,53 @@ from textual.widgets import Button, Input, Label
 
 
 @dataclass
-class TaskCreate:
+class TaskFormData:
     title: str
     progress: int
     goal: int
     deadline: datetime | None
 
 
-class NewTaskScreen(ModalScreen[TaskCreate | None]):
+class TaskFormScreen(ModalScreen[TaskFormData | None]):
     BINDINGS = [("escape", "cancel", "Cancel")]
 
+    def __init__(self, initial: TaskFormData | None) -> None:
+        super().__init__()
+        self.initial = initial
+        self.is_editing = initial is not None
+
     def compose(self) -> ComposeResult:
+        data = self.initial
+        deadline_text = (
+            data.deadline.strftime("%Y-%m-%d %H:%M") if data and data.deadline else ""
+        )
         with Vertical(id="new-task-dialog"):
-            yield Input(placeholder="Task title", id="task-title")
-            yield Input(placeholder="Task progress", value="0", id="task-progress")
-            yield Input(placeholder="Task goal", value="1", id="task-goal")
+            yield Input(
+                placeholder="Task title",
+                value=data.title if data else "",
+                id="task-title",
+            )
+            yield Input(
+                placeholder="Task progress",
+                value=str(data.progress) if data else "0",
+                id="task-progress",
+            )
+            yield Input(
+                placeholder="Task goal",
+                value=str(data.goal) if data else "1",
+                id="task-goal",
+            )
             yield Label("Deadline — local time, YYYY-MM-DD HH:MM")
             yield Input(
                 placeholder="Leave blank for no deadline",
+                value=deadline_text,
                 id="task-deadline",
             )
-            yield Button("Create task", id="confirm", variant="primary")
+            yield Button(
+                "Save changes" if self.is_editing else "Create task",
+                id="confirm",
+                variant="primary",
+            )
 
     def on_mount(self) -> None:
         self.query_one("#task-title", Input).focus()
@@ -62,7 +88,7 @@ class NewTaskScreen(ModalScreen[TaskCreate | None]):
 
         if title:
             self.dismiss(
-                TaskCreate(
+                TaskFormData(
                     title,
                     progress,
                     goal,

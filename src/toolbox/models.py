@@ -14,4 +14,4 @@ class Task(Base):
     title: Mapped[str] = mapped_column(unique=True)
     progress: Mapped[int] = mapped_column(default=0)
     goal: Mapped[int] = mapped_column(default=1)
-    deadline: Mapped[datetime] = mapped_column(nullable=True)
+    deadline: Mapped[datetime | None] = mapped_column(nullable=True)
