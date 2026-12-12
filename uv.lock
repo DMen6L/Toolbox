@@ -134,12 +134,14 @@ name = "toolbox"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "platformdirs" },
     { name = "sqlalchemy" },
     { name = "textual" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "platformdirs", specifier = ">=4.14.9" },
     { name = "sqlalchemy", specifier = ">=2.1.10" },
     { name = "textual", specifier = ">=8.2.8" },
 ]

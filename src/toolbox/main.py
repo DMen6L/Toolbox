@@ -182,6 +182,10 @@ def status(task: Task) -> str:
     )
 
 
-if __name__ == "__main__":
+def main() -> None:
     initialize_database()
     ToolboxApp().run()
+
+
+if __name__ == "__main__":
+    main()
